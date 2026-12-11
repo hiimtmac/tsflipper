@@ -1,0 +1,33 @@
+# OPTIONAL, UNVERIFIED: run the signed-in smoke test against a real tailnet
+# instead of the disposable Headscale. Use a dedicated test node:
+#   * an auth key (ideally ephemeral, pre-approved, tagged) in a host file with
+#     mode 600, passed as TS_AUTHKEY_FILE; it reaches tailscaled as a Compose
+#     secret and `tailscale up --auth-key=file:` and is never printed;
+#   * TSFLIPPER_PEER: a tailnet device's name or 100.x address that your ACLs let
+#     the test node reach, or empty to skip the peer check.
+#
+#   (from testing/)
+#   TS_AUTHKEY_FILE=$HOME/tsflipper-secrets/ts_authkey TSFLIPPER_PEER=my-laptop make smoke-tailnet
+services:
+  ts-node:
+    networks: !override [default]   # needs the internet to reach Tailscale
+    environment:
+      TS_AUTHKEY_FILE: /run/secrets/ts_authkey
+      TS_LOGIN_SERVER: ""
+      TS_HOSTNAME: tsflipper-smoke
+      TS_DEBUG_USE_DERP_HTTP: !reset null
+    volumes: !override ["node-socket:/run/tailscale"]
+    secrets: [ts_authkey]
+    # The secret is a bind mount of your 0600 file; root needs this to read it.
+    cap_add: [CHOWN, DAC_READ_SEARCH]
+    depends_on: !reset {}
+
+  smoke:
+    environment:
+      TSFLIPPER_PEER: ${TSFLIPPER_PEER-}
+    depends_on: !override
+      ts-node: { condition: service_healthy }
+
+secrets:
+  ts_authkey:
+    file: ${TS_AUTHKEY_FILE:?set TS_AUTHKEY_FILE to a file holding the auth key}

@@ -1,0 +1,31 @@
+# cargo-about configuration for THIRD-PARTY-LICENSES.md (make licenses).
+# Adapted from flipctl-slint's about.toml: our source is MIT, but the binary links
+# Slint under the GPL-3.0-only option of its tri-license, so the shipped binary is
+# GPL-3.0-only.
+
+# Only what links on the device.
+targets = ["aarch64-unknown-linux-gnu"]
+# Tests and render harness dependencies are not shipped.
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
+
+# Licenses we comply under, in preference order (first match wins for "A OR B").
+# GPL-3.0-only is accepted solely for Slint. MPL-2.0 is for progenitor-client, the
+# generated client's runtime: file-level copyleft, GPL-3.0-compatible, shipped
+# unmodified with its source on crates.io.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unlicense",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "NCSA",
+    "GPL-3.0-only",
+    "MPL-2.0",
+]

@@ -1,0 +1,4 @@
+node_modules/
+openapi/
+tsp-output/
+Makefile

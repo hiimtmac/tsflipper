@@ -1,0 +1,12 @@
+/target/
+**/node_modules/
+contract/tsp-output/
+# Never commit credentials (see compose.tailnet.yaml).
+secrets/
+*.key
+.env
+
+# Packaged bundles (make -C crates/tsflipper-app package)
+crates/tsflipper-app/dist/
+# Preview screenshots (make -C testing screenshot)
+testing/preview-*.png

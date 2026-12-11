@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/tailscale-localapi",
+    "crates/tsflipper-core",
+    "testing/fake-tailscaled",
+    "testing/itests",
+    "crates/tsflipper-app",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+tailscale-localapi = { path = "crates/tailscale-localapi" }
+tsflipper-core = { path = "crates/tsflipper-core" }
+fake-tailscaled = { path = "testing/fake-tailscaled" }
+reqwest = { version = "0.13", default-features = false }
+progenitor-client = "0.17.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+tempfile = "3"
+
+# As flipctl's apps (apps/*/Cargo.toml): optimise for size, strip symbols.
+[profile.release]
+opt-level = "z"
+strip = true

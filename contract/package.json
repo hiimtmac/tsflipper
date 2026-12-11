@@ -1,0 +1,11 @@
+{
+  "name": "flipper-tailscale-localapi-contract",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": { "build": "tsp compile ." },
+  "devDependencies": {
+    "@typespec/compiler": "1.18.0",
+    "@typespec/http": "1.18.0",
+    "@typespec/openapi3": "1.18.0"
+  }
+}

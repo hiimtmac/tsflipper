@@ -1,0 +1,6 @@
+# flipctl bundle manifest (flipctl-slint docs/apps.md). `make package` derives the
+# bundle's own copy: `wayland` becomes ./AppRun and `icon` the file beside it.
+name = "Tailscale"
+icon = "icon.png"
+wayland = "./target/release/tsflipper"
+env = ["TAILSCALE_SOCKET=/var/run/tailscale/tailscaled.sock"]

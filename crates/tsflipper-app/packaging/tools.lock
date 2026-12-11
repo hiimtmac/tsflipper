@@ -1,0 +1,8 @@
+# Upstream pieces the bundle is packed with, as flipctl pins them
+# (flipctl-slint tools/appimage/tools.lock @ 5e62125): name, URL, sha256.
+#
+# appimagetool runs on the builder, so there is one per builder architecture;
+# runtime-aarch64 is the device's type-2 AppImage runtime that heads the bundle.
+appimagetool-x86_64 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+appimagetool-aarch64 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+runtime-aarch64 https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444

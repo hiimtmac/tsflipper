@@ -1,0 +1,253 @@
+openapi: 3.0.0
+info:
+  title: Flipper Tailscale LocalAPI subset
+  description: |-
+    App-owned, unofficial subset of the tailscaled LocalAPI used by the Flipper One
+    Tailscale app: backend status and the WantRunning preference only.
+
+    Checked against tailscale v1.104.7 (ipn/localapi/localapi.go, ipn/prefs.go,
+    ipn/ipnstate/ipnstate.go). Response models only list fields the app reads; the
+    daemon sends many more and clients must ignore unknown fields.
+
+    Transport: HTTP/1.1 over the tailscaled Unix-domain socket. The server URL's host
+    is a placeholder sent in the Host header and never resolved or dialled over TCP.
+  version: 0.0.0
+tags: []
+paths:
+  /localapi/v0/check-ip-forwarding:
+    get:
+      operationId: checkIpForwarding
+      description: |-
+        Whether IP forwarding is set up for this node to route for others (an exit
+        node). Read permission only.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IpForwardingCheck'
+  /localapi/v0/login-interactive:
+    post:
+      operationId: loginInteractive
+      description: |-
+        Start an interactive login. tailscaled asks the control server for a URL and
+        reports it as Status.AuthURL; the device is signed in once someone approves it
+        there. Needs LocalAPI write permission (403 otherwise).
+      parameters: []
+      responses:
+        '204':
+          description: There is no content to send for this request, but the headers may be useful.
+  /localapi/v0/logout:
+    post:
+      operationId: logout
+      description: Sign this device out of the tailnet. Needs LocalAPI write permission.
+      parameters: []
+      responses:
+        '204':
+          description: There is no content to send for this request, but the headers may be useful.
+  /localapi/v0/prefs:
+    get:
+      operationId: getPrefs
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prefs'
+    patch:
+      operationId: editPrefs
+      description: |-
+        Requires LocalAPI write permission (root, the daemon's own uid, or the
+        configured operator). Without it tailscaled answers 403 with a text/plain body,
+        which clients see as an unexpected response.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Prefs'
+        '400':
+          description: 'JSON error body: EditPrefs failures (400) and some 500s are encoded as resJSON.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '500':
+          description: 'JSON error body: EditPrefs failures (400) and some 500s are encoded as resJSON.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaskedPrefs'
+  /localapi/v0/status:
+    get:
+      operationId: getStatus
+      parameters:
+        - name: peers
+          in: query
+          required: false
+          schema:
+            type: boolean
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+components:
+  schemas:
+    ApiError:
+      type: object
+      properties:
+        Error:
+          type: string
+      description: 'JSON error body: EditPrefs failures (400) and some 500s are encoded as resJSON.'
+    IpForwardingCheck:
+      type: object
+      properties:
+        Warning:
+          type: string
+      description: |-
+        GET /check-ip-forwarding: why routing for others (an exit node) would not
+        work here, or empty when it would.
+    MaskedPrefs:
+      type: object
+      properties:
+        WantRunning:
+          type: boolean
+        WantRunningSet:
+          type: boolean
+        CorpDNS:
+          type: boolean
+        CorpDNSSet:
+          type: boolean
+        RouteAll:
+          type: boolean
+        RouteAllSet:
+          type: boolean
+        ExitNodeAllowLANAccess:
+          type: boolean
+        ExitNodeAllowLANAccessSet:
+          type: boolean
+        AdvertiseRoutes:
+          type: array
+          items:
+            type: string
+          description: |-
+            Replaces the whole route list, so a change is read, edited and written back
+            (adding or removing only the two exit routes), as `tailscale set` does.
+        AdvertiseRoutesSet:
+          type: boolean
+      description: |-
+        Subset of ipn.MaskedPrefs: an embedded Prefs plus one `<Field>Set` flag per
+        field. A PATCH changes only fields whose flag is true; every other preference is
+        left as it is. The app sends exactly one pair per PATCH, e.g.
+        {"CorpDNS": false, "CorpDNSSet": true}.
+    PeerStatus:
+      type: object
+      properties:
+        ID:
+          type: string
+        HostName:
+          type: string
+        DNSName:
+          type: string
+        TailscaleIPs:
+          type: array
+          items:
+            type: string
+          nullable: true
+        Online:
+          type: boolean
+        ExitNodeOption:
+          type: boolean
+          description: |-
+            This node can be used as an exit node: it advertises the exit routes and the
+            control server approved them. On Self, false while approval is pending.
+      description: |-
+        Subset of ipnstate.PeerStatus describing this node.
+        Go encodes nil slices and pointers as JSON null, so those fields are nullable.
+    Prefs:
+      type: object
+      properties:
+        WantRunning:
+          type: boolean
+          description: Connect to the tailnet (`tailscale up` / `down`).
+        CorpDNS:
+          type: boolean
+          description: Use the tailnet's DNS settings (`tailscale set --accept-dns`).
+        RouteAll:
+          type: boolean
+          description: Accept subnet routes other nodes advertise (`tailscale set --accept-routes`).
+        ExitNodeAllowLANAccess:
+          type: boolean
+          description: |-
+            While using an exit node, still reach the local network
+            (`tailscale set --exit-node-allow-lan-access`).
+        AdvertiseRoutes:
+          type: array
+          items:
+            type: string
+          nullable: true
+          description: |-
+            Routes this node advertises. It offers itself as an exit node when the list
+            holds both 0.0.0.0/0 and ::/0 (`--advertise-exit-node`). Go encodes an empty
+            list as null.
+        OperatorUser:
+          type: string
+          description: |-
+            The local user allowed to change prefs without root (set with
+            `tailscale set --operator`). Read-only for the app; the setup step sets it.
+      description: |-
+        Subset of ipn.Prefs: the on/off settings the app shows. The daemon always
+        encodes these bools (no omitempty).
+    Status:
+      type: object
+      properties:
+        Version:
+          type: string
+        BackendState:
+          type: string
+        AuthURL:
+          type: string
+          description: |-
+            While signing in: the control server's URL to approve this device at. Empty
+            otherwise. Sensitive: whoever opens it first can attach the device to their
+            account, so show it (as a QR code) but never log it.
+        TailscaleIPs:
+          type: array
+          items:
+            type: string
+          nullable: true
+        Self:
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/PeerStatus'
+          nullable: true
+        Health:
+          type: array
+          items:
+            type: string
+          nullable: true
+      description: |-
+        Subset of ipnstate.Status.
+        BackendState is a string from ipn.State: NoState, InUseOtherUser, NeedsLogin,
+        NeedsMachineAuth, Stopped, Starting, Running. It is deliberately not an enum so
+        that a newer daemon's new state still decodes.
+servers:
+  - url: http://local-tailscaled.sock
+    description: HTTP over the local tailscaled Unix socket; never contact this hostname over TCP
+    variables: {}

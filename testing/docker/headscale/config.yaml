@@ -1,0 +1,58 @@
+# Disposable Headscale control server for the signed-in smoke test. Everything
+# stays on the Compose network `tailnet`: no Tailscale SaaS, no public DERP.
+server_url: http://headscale:8080
+listen_addr: 0.0.0.0:8080
+metrics_listen_addr: ""
+grpc_listen_addr: 127.0.0.1:50443
+grpc_allow_insecure: false
+noise:
+  private_key_path: /var/lib/headscale/noise_private.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+derp:
+  # Headscale needs at least one DERP region; use its embedded relay on the
+  # Compose network instead of Tailscale's public ones. It is reached over plain
+  # HTTP at server_url, so the test nodes set TS_DEBUG_USE_DERP_HTTP=1. No ipv4/
+  # ipv6 is advertised: nodes resolve "headscale" through Docker DNS.
+  server:
+    enabled: true
+    region_id: 999
+    region_code: "tsflipper"
+    region_name: "tsflipper embedded DERP"
+    verify_clients: true
+    stun_listen_addr: "0.0.0.0:3478"
+    private_key_path: /var/lib/headscale/derp_server_private.key
+    automatically_add_embedded_derp_region: true
+  urls: []
+  paths: []
+  auto_update_enabled: false
+disable_check_updates: true
+node:
+  expiry: 0
+  ephemeral:
+    inactivity_timeout: 30m
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+    write_ahead_log: true
+log:
+  level: info
+  format: text
+policy:
+  mode: file
+  path: ""
+dns:
+  magic_dns: false
+  base_domain: tsflipper.test
+  override_local_dns: false
+  nameservers:
+    global: []
+unix_socket: /var/run/headscale/headscale.sock
+unix_socket_permission: "0770"
+logtail:
+  enabled: false
+taildrop:
+  enabled: false

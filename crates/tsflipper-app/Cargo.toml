@@ -1,0 +1,28 @@
+[package]
+name = "tsflipper-app"
+version = "0.1.0"
+edition.workspace = true
+# The source is MIT; a linked binary is GPL-3.0-only through Slint, as for every
+# flipctl app (docs/apps.md).
+license.workspace = true
+publish.workspace = true
+description = "Flipper One Tailscale app: backend status and the WantRunning switch"
+
+[[bin]]
+name = "tsflipper"
+path = "src/main.rs"
+
+[dependencies]
+tsflipper-core.workspace = true
+# Pure Rust, no dependencies: the sign-in QR code.
+qrcodegen = "1.8"
+flipctl-app = { git = "https://github.com/flipperdevices/flipctl-slint.git", rev = "5e621252533ee43eed74b6d08719195bdc2b5473" }
+# As in flipctl's apps/hello: the Wayland backend and the software renderer.
+slint = { version = "=1.17.1", default-features = false, features = [
+    "compat-1-2", "backend-winit-wayland", "renderer-software", "std" ] }
+
+[dev-dependencies]
+flipctl-app = { git = "https://github.com/flipperdevices/flipctl-slint.git", rev = "5e621252533ee43eed74b6d08719195bdc2b5473", features = ["render"] }
+
+[build-dependencies]
+flipctl-app = { git = "https://github.com/flipperdevices/flipctl-slint.git", rev = "5e621252533ee43eed74b6d08719195bdc2b5473", features = ["build"] }

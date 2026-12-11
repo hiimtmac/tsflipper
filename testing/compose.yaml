@@ -1,0 +1,290 @@
+# Test and preview workflows: run from this folder (see Makefile here). The host
+# needs only Docker Engine + Compose v2. Code generation and packaging are not
+# here: see contract/, crates/tailscale-localapi/ and crates/tsflipper-app/.
+# Profiles keep each workflow's services apart:
+#   tools  test  itest  preview-fake  preview-package  preview-real  smoke  preview-signed-in
+# See README.md for the commands.
+name: tsflipper
+
+x-rust: &rust
+  context: .. # the whole workspace
+  dockerfile: testing/docker/rust.Dockerfile
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-tailscaled: &tailscaled
+  <<: *hardening
+  build: { context: ./docker/tailscaled }
+  image: tsflipper-tailscaled:local
+  # Root inside the container, but no capabilities beyond chown for the socket.
+  cap_add: [CHOWN]
+  healthcheck:
+    test: ["CMD", "test", "-f", "/tmp/ready"]
+    interval: 1s
+    timeout: 2s
+    retries: 120
+    start_period: 120s
+
+x-preview: &preview
+  <<: *hardening
+  build: { <<: *rust, target: preview }
+  image: tsflipper-preview:local
+  user: "10001:10001"
+  init: true
+
+volumes:
+  cargo-home: {}
+  cargo-target: {}
+  fake-socket: {}
+  ts-socket: {}
+  preview-real-socket: {}
+  node-socket: {}
+  login-socket: {}
+  handoff: {}
+  enroll: {}
+  headscale-run: {}
+
+networks:
+  # No route out: the unauthenticated daemon never reaches Tailscale's servers.
+  isolated: { internal: true }
+  # Headscale and the two test nodes, also with no route out.
+  tailnet: { internal: true }
+
+services:
+  # --- cargo with the source writable (lockfile, fmt, ad-hoc commands) ------
+  # Runs as the host user so files it writes stay yours; its cargo home is a
+  # throwaway tmpfs. Set HOST_UID/HOST_GID if yours are not 1000.
+  cargo:
+    <<: *hardening
+    profiles: [tools]
+    build: { <<: *rust, target: dev }
+    image: tsflipper-dev:local
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    entrypoint: ["cargo"]
+    environment:
+      { HOME: /tmp, CARGO_HOME: /tmp/cargo, CARGO_TARGET_DIR: /tmp/target }
+    tmpfs: ["/tmp:exec,size=4g"]
+    volumes: ["..:/src"]
+
+  # --- fake-socket tests: cargo test with in-process fake daemons -----------
+  test:
+    <<: *hardening
+    profiles: [test]
+    build: { <<: *rust, target: dev }
+    image: tsflipper-dev:local
+    volumes: ["..:/src:ro", "cargo-home:/cargo", "cargo-target:/target"]
+    command:
+      [
+        "cargo",
+        "test",
+        "--locked",
+        "--workspace",
+        "--exclude",
+        "tsflipper-itests",
+      ]
+
+  # --- real-daemon tests: disposable, never-logged-in tailscaled -------------
+  tailscaled:
+    <<: *tailscaled
+    profiles: [itest]
+    networks: [isolated]
+    volumes: ["ts-socket:/run/tailscale"]
+
+  itest:
+    profiles: [itest]
+    build: { <<: *rust, target: itest }
+    image: tsflipper-itest:local
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    network_mode: none # the Unix socket is the only way in
+    volumes: ["ts-socket:/run/tailscale:ro"]
+    environment:
+      TSFLIPPER_REAL_SOCKET: /run/tailscale/tailscaled.sock
+      TSFLIPPER_TS_VERSION: "1.104.7"
+    command: ["unauthenticated"]
+    depends_on:
+      tailscaled: { condition: service_healthy }
+
+  # --- setup test: the app's install/operator steps on a fresh Debian --------
+  # Needs the internet (Tailscale's apt repository). Disposable: nothing persists.
+  setup-test:
+    profiles: [setup-test]
+    build: { <<: *rust, target: setup-test }
+    image: tsflipper-setup-test:local
+
+  # --- fake preview: app + fake daemon + headless display + noVNC -----------
+  fake:
+    <<: *hardening
+    profiles: [preview-fake, preview-package]
+    build: { <<: *rust, target: fake }
+    image: tsflipper-fake:local
+    network_mode: none
+    volumes: ["fake-socket:/run/tailscale"]
+    environment:
+      FAKE_SCENARIO: ${FAKE_SCENARIO:-running}
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/tailscale/tailscaled.sock"]
+      interval: 1s
+      retries: 30
+
+  preview-fake:
+    <<: *preview
+    profiles: [preview-fake]
+    volumes: ["fake-socket:/run/tailscale:ro"]
+    ports: ["${PREVIEW_BIND:-127.0.0.1}:${PREVIEW_PORT:-6080}:6080"]
+    environment: { PREVIEW_PORT: "${PREVIEW_PORT:-6080}" }
+    depends_on:
+      fake: { condition: service_healthy }
+
+  # --- packaged preview: the .fap.AppImage itself, against the fake ----------
+  preview-package:
+    <<: *preview
+    profiles: [preview-package]
+    volumes:
+      - fake-socket:/run/tailscale:ro
+      - ../crates/tsflipper-app/dist:/dist:ro
+    ports: ["${PREVIEW_BIND:-127.0.0.1}:${PREVIEW_PACKAGE_PORT:-6083}:6080"]
+    environment:
+      PREVIEW_PORT: "${PREVIEW_PACKAGE_PORT:-6083}"
+      PREVIEW_APP: /dist/tailscale-aarch64.fap.AppImage
+      PREVIEW_PROCESS: tsflipper-app
+      FLIPCTL_HOSTED: "1" # as flipctl sets it; otherwise AppRun hands off to `flipctl open`
+      APPIMAGE_EXTRACT_AND_RUN: "1" # as flipctl does without fusermount3
+    depends_on:
+      fake: { condition: service_healthy }
+
+  # --- real preview: same app against the disposable tailscaled -------------
+  preview-tailscaled:
+    <<: *tailscaled
+    profiles: [preview-real]
+    hostname: tsflipper-preview
+    networks: [default]
+    volumes: ["preview-real-socket:/run/tailscale"]
+
+  preview-real:
+    <<: *preview
+    profiles: [preview-real]
+    volumes: ["preview-real-socket:/run/tailscale:ro"]
+    ports: ["${PREVIEW_BIND:-127.0.0.1}:${PREVIEW_REAL_PORT:-6081}:6080"]
+    environment: { PREVIEW_PORT: "${PREVIEW_REAL_PORT:-6081}" }
+    depends_on:
+      preview-tailscaled: { condition: service_healthy }
+
+  # --- signed-in smoke test: Headscale + an enrolled node + a peer ----------
+  headscale:
+    profiles: [smoke, preview-signed-in]
+    image: headscale/headscale:0.29.7@sha256:11f81665e842809db9fe3006a38c56a66e968baa5abd4bac498e86445572b970
+    command: ["serve"]
+    networks: [tailnet]
+    volumes:
+      - ./docker/headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - headscale-run:/var/run/headscale
+    # Disposable like the nodes (whose state is in memory): a database kept across
+    # runs would still list the previous run's nodes under the same names.
+    tmpfs: ["/var/lib/headscale"]
+    healthcheck:
+      test: ["CMD", "headscale", "health"]
+      interval: 1s
+      retries: 60
+
+  headscale-enroll:
+    profiles: [smoke, preview-signed-in]
+    build: { context: ./docker/headscale }
+    image: tsflipper-enroll:local
+    network_mode: none # talks to headscale over its Unix socket
+    command: ["node", "peer"]
+    volumes:
+      - ./docker/headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - headscale-run:/var/run/headscale
+      - enroll:/enroll
+    depends_on:
+      headscale: { condition: service_healthy }
+
+  ts-node:
+    <<: *tailscaled
+    profiles: [smoke, preview-signed-in]
+    networks: [tailnet]
+    volumes: ["node-socket:/run/tailscale", "enroll:/enroll:ro"]
+    environment:
+      TS_AUTHKEY_FILE: /enroll/node.key
+      TS_LOGIN_SERVER: http://headscale:8080
+      TS_HOSTNAME: tsflipper-node
+      TS_DEBUG_USE_DERP_HTTP: "1" # test-only: Headscale's embedded DERP is plain HTTP here
+    depends_on:
+      headscale-enroll: { condition: service_completed_successfully }
+
+  ts-peer:
+    <<: *tailscaled
+    profiles: [smoke, preview-signed-in]
+    networks: [tailnet]
+    volumes: ["enroll:/enroll:ro"]
+    environment:
+      TS_AUTHKEY_FILE: /enroll/peer.key
+      TS_LOGIN_SERVER: http://headscale:8080
+      TS_HOSTNAME: tsflipper-peer
+      TS_DEBUG_USE_DERP_HTTP: "1" # test-only: Headscale's embedded DERP is plain HTTP here
+    depends_on:
+      headscale-enroll: { condition: service_completed_successfully }
+
+  # A node that starts signed out, pointed at Headscale: the app signs it in.
+  ts-login:
+    <<: *tailscaled
+    profiles: [smoke]
+    networks: [tailnet]
+    volumes: ["login-socket:/run/tailscale"]
+    environment:
+      TS_CONTROL_URL: http://headscale:8080
+      TS_DEBUG_USE_DERP_HTTP: "1"
+    depends_on:
+      headscale: { condition: service_healthy }
+
+  # Plays the phone that scans the sign-in QR code and approves it.
+  login-phone:
+    profiles: [smoke]
+    image: tsflipper-enroll:local
+    build: { context: ./docker/headscale }
+    entrypoint: ["/usr/local/bin/phone"]
+    network_mode: none
+    volumes:
+      - ./docker/headscale/config.yaml:/etc/headscale/config.yaml:ro
+      - headscale-run:/var/run/headscale
+      - handoff:/handoff
+    depends_on:
+      headscale-enroll: { condition: service_completed_successfully }
+
+  smoke:
+    profiles: [smoke]
+    image: tsflipper-itest:local
+    build: { <<: *rust, target: itest }
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    network_mode: none
+    volumes:
+      - node-socket:/run/tailscale:ro
+      - login-socket:/run/login:ro
+      - handoff:/handoff
+    environment:
+      TSFLIPPER_REAL_SOCKET: /run/tailscale/tailscaled.sock
+      TSFLIPPER_LOGIN_SOCKET: /run/login/tailscaled.sock
+      TSFLIPPER_HANDOFF: /handoff
+      TSFLIPPER_SIGNED_IN: "1"
+      TSFLIPPER_PEER: ${TSFLIPPER_PEER-tsflipper-peer}
+    command: ["signed_in", "sign_in"]
+    depends_on:
+      ts-node: { condition: service_healthy }
+      ts-peer: { condition: service_healthy }
+      ts-login: { condition: service_healthy }
+      login-phone: { condition: service_started }
+
+  preview-signed-in:
+    <<: *preview
+    profiles: [preview-signed-in]
+    volumes: ["node-socket:/run/tailscale:ro"]
+    ports: ["${PREVIEW_BIND:-127.0.0.1}:${PREVIEW_SIGNED_IN_PORT:-6082}:6080"]
+    environment: { PREVIEW_PORT: "${PREVIEW_SIGNED_IN_PORT:-6082}" }
+    depends_on:
+      ts-node: { condition: service_healthy }
